@@ -1,0 +1,365 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@using CVParser.Presentation.Models
+@using CVParser.Presentation.Services
+@using Microsoft.EntityFrameworkCore
+@inject ICVParserService CVParser
+@inject CVParsingContext DbContext
+@inject IPdfReaderService PdfReader
+@using Microsoft.AspNetCore.Components.Forms
+
+<PageTitle>Intelligent CV Parser</PageTitle>
+
+<div class="container mt-4">
+    <h2>🤖 AI-Powered CV Parser</h2>
+    <p class="text-muted">Upload a CV and watch our AI extract and learn from it!</p>
+
+    <!-- File Upload -->
+    <div class="card mb-4">
+        <div class="card-body">
+            <InputFile OnChange="OnFileSelected"
+                       accept=".pdf"
+                       class="form-control" />
+
+            @if (_selectedFile != null)
+            {
+                <div class="mt-2 text-success">
+                    ✓ Selected: @_selectedFile.Name
+                </div>
+            }
+
+            <button class="btn btn-primary mt-2"
+                    @onclick="HandleFileSelected"
+                    disabled="@(_selectedFile == null || isProcessing)">
+                @if (isProcessing)
+                {
+                    <span class="spinner-border spinner-border-sm me-2"></span>
+                    <span>Processing...</span>
+                }
+                else
+                {
+                    <span>Upload & Process CV</span>
+                }
+            </button>
+            
+            @if (!string.IsNullOrEmpty(processingStatus))
+            {
+                <p class="text-info mt-2">@processingStatus</p>
+            }
+
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <p class="text-danger mt-2">@errorMessage</p>
+            }
+        </div>
+    </div>
+
+    <!-- List of Parsed CVs -->
+    @if (parsedCVs.Any())
+    {
+        <div class="card mb-4">
+            <div class="card-header bg-secondary text-white">
+                <h5>📂 Previously Parsed CVs</h5>
+            </div>
+            <div class="card-body">
+                <ul class="list-group">
+                    @foreach (var cv in parsedCVs.OrderByDescending(c => c.ParsedAt))
+                    {
+                        <li class="list-group-item list-group-item-action"
+                            style="cursor:pointer"
+                            @onclick="() => SelectCV(cv)">
+                            <strong>@cv.Personal.FullName</strong> - @cv.Personal.Title
+                            <br />
+                            <small class="text-muted">@cv.ParsedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</small>
+                        </li>
+                    }
+                </ul>
+            </div>
+        </div>
+    }
+
+    <!-- Selected CV Details -->
+    @if (parsedCV != null)
+    {
+        <div class="row">
+            <div class="col-md-8">
+                <!-- Personal Info -->
+                <div class="card mb-3">
+                    <div class="card-header bg-primary text-white">
+                        <h4 class="mb-0">@parsedCV.Personal.FullName</h4>
+                        <small>@parsedCV.Personal.Title</small>
+                    </div>
+                    <div class="card-body">
+                        <h5>Contact Information</h5>
+                        <p><strong>Email:</strong> @parsedCV.Personal.Email</p>
+                        <p><strong>Phone:</strong> @parsedCV.Personal.Phone</p>
+                        <p><strong>Address:</strong> @parsedCV.Personal.Address</p>
+                        
+                        @if (!string.IsNullOrEmpty(parsedCV.Personal.Summary))
+                        {
+                            <hr />
+                            <h5>Summary</h5>
+                            <p>@parsedCV.Personal.Summary</p>
+                        }
+                    </div>
+                </div>
+
+                <!-- Online Presence -->
+                @if (!string.IsNullOrEmpty(parsedCV.Links.LinkedIn) || 
+                     !string.IsNullOrEmpty(parsedCV.Links.GitHub) || 
+                     !string.IsNullOrEmpty(parsedCV.Links.Portfolio) || 
+                     parsedCV.Links.OtherLinks.Any())
+                {
+                    <div class="card mb-3">
+                        <div class="card-header">
+                            <h5>🔗 Online Presence</h5>
+                        </div>
+                        <div class="card-body">
+                            @if (!string.IsNullOrEmpty(parsedCV.Links.LinkedIn))
+                            {
+                                <p><strong>LinkedIn:</strong> <a href="@parsedCV.Links.LinkedIn" target="_blank">@parsedCV.Links.LinkedIn</a></p>
+                            }
+                            @if (!string.IsNullOrEmpty(parsedCV.Links.GitHub))
+
+                            {
+                                <p><strong>GitHub:</strong> <a href="@parsedCV.Links.GitHub" target="_blank">@parsedCV.Links.GitHub</a></p>
+                            }
+                            @if (!string.IsNullOrEmpty(parsedCV.Links.Portfolio))
+                            {
+                                <p><strong>Portfolio:</strong> <a href="@parsedCV.Links.Portfolio" target="_blank">@parsedCV.Links.Portfolio</a></p>
+                            }
+                            @if (parsedCV.Links.OtherLinks.Any())
+                            {
+                                <p><strong>Other Links:</strong></p>
+                                <ul>
+                                    @foreach (var link in parsedCV.Links.OtherLinks)
+                                    {
+                                        <li><a href="@link" target="_blank">@link</a></li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <!-- Skills -->
+                @if (parsedCV.Skills.Any())
+                {
+                    <div class="card mb-3">
+                        <div class="card-header">
+                            <h5>💼 Skills</h5>
+                        </div>
+                        <div class="card-body">
+                            @foreach (var skill in parsedCV.Skills)
+                            {
+                                <span class="badge bg-secondary me-1 mb-1">@skill</span>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <!-- Work Experience -->
+                @if (parsedCV.WorkExperience.Any())
+                {
+                    <div class="card mb-3">
+                        <div class="card-header">
+                            <h5>🏢 Work Experience</h5>
+                        </div>
+                        <div class="card-body">
+                            @foreach (var work in parsedCV.WorkExperience)
+                            {
+                                <div class="mb-3">
+                                    <h6>@work.Position at @work.Company</h6>
+                                    <small class="text-muted">@work.StartDate - @work.EndDate | @work.Location</small>
+                                    @if (work.Responsibilities.Any())
+                                    {
+                                        <ul class="mt-2">
+                                            @foreach (var resp in work.Responsibilities)
+                                            {
+                                            <li>@resp</li>
+                                            }
+                                                
+                                        </ul>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <!-- Projects -->
+                @if (parsedCV.Projects.Any())
+                {
+                    <div class="card mb-3">
+                        <div class="card-header">
+                            <h5>🚀 Projects</h5>
+                        </div>
+                        <div class="card-body">
+                            @foreach (var project in parsedCV.Projects)
+                            {
+                                <div class="mb-3">
+                                    <h6>@project.Name</h6>
+                                    <p>@project.Description</p>
+                                    @if (!string.IsNullOrEmpty(project.Url))
+                                    {
+                                        <a href="@project.Url" target="_blank">View Project</a>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <!-- Dynamic Categories -->
+                @if (parsedCV.DynamicCategories.Any())
+                {
+                    <div class="card mb-3">
+                        <div class="card-header bg-success text-white">
+                            <h5>🧠 AI Discovered Categories</h5>
+                        </div>
+                        <div class="card-body">
+                            @foreach (var category in parsedCV.DynamicCategories)
+                            {
+                                <div class="mb-2">
+                                    <h6>@category.Key</h6>
+                                    <ul>
+                                        @foreach (var item in category.Value)
+                                        {
+                                            <li>item</li>
+                                        }
+                                    </ul>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <!-- Sidebar Stats -->
+            <div class="col-md-4">
+                <div class="card">
+                    <div class="card-header bg-info text-white">
+                        <h5>📊 Learning Statistics</h5>
+                    </div>
+                    <div class="card-body">
+                        <p><strong>Total Categories:</strong> @learnedCategories.Count</p>
+                        <p><strong>Confidence Score:</strong> @((parsedCV.ConfidenceScore * 100).ToString("F1"))%</p>
+                        
+                        <h6 class="mt-3">Learned Categories:</h6>
+                        <ul class="list-group">
+                            @foreach (var cat in learnedCategories.OrderByDescending(c => c.UsageCount))
+                            {
+                                <li class="list-group-item d-flex justify-content-between">
+                                    <span>@cat.Name</span>
+                                    <span class="badge bg-primary">@cat.UsageCount</span>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private ParsedCV? parsedCV;
+    private bool isProcessing;
+    private string processingStatus = "";
+    private string errorMessage = "";
+    private List<ParsedCV> parsedCVs = new(); 
+    private List<CVCategory> learnedCategories = new();
+    private IBrowserFile? _selectedFile = null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadLearnedCategories();
+        await LoadParsedCVs();
+    }
+    
+    private async Task LoadParsedCVs()
+    {
+        parsedCVs = await DbContext.ParsedCVs
+            .Include(c => c.Personal)
+            .Include(c => c.Links)
+            .Include(c => c.WorkExperience)
+            .Include(c => c.Projects)
+            .Include(c => c.Education)
+            .ToListAsync();
+    }
+
+    private async Task LoadLearnedCategories()
+    {
+        learnedCategories = await DbContext.CVCategories
+            .OrderByDescending(c => c.UsageCount)
+            .ToListAsync();
+    }
+
+    private void SelectCV(ParsedCV cv)
+    {
+        parsedCV = cv;
+    }
+    
+    private void OnFileSelected(InputFileChangeEventArgs e)
+    {
+        _selectedFile = e.File;
+        errorMessage = "";
+        StateHasChanged();
+    }
+
+    private async Task HandleFileSelected()
+    {
+        if (_selectedFile == null)
+        {
+            errorMessage = "Please select a file first.";
+            return;
+        }
+
+        isProcessing = true;
+        errorMessage = "";
+        var file = _selectedFile;
+
+        try
+        {
+            using var memoryStream = new MemoryStream();
+            await file.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024).CopyToAsync(memoryStream);
+
+            var cvDocument = new CVDocument
+            {
+                FileName = file.Name,
+                FileContent = memoryStream.ToArray()
+            };
+
+            var text = await PdfReader.ExtractTextFromPdfAsync(cvDocument.FileContent);
+            cvDocument.RawText = text;
+
+            cvDocument.IsValidCV = await CVParser.IsCVAsync(text);
+
+            if (!cvDocument.IsValidCV)
+            {
+                errorMessage = "The uploaded file doesn't appear to be a CV. Please upload a valid CV/Resume.";
+                return;
+            }
+
+            parsedCV = await CVParser.ParseCVAsync(cvDocument);
+            cvDocument.ParsedData = parsedCV;
+
+            DbContext.CVDocuments.Add(cvDocument);
+            DbContext.ParsedCVs.Add(parsedCV);
+            await DbContext.SaveChangesAsync();
+
+            await CVParser.LearnFromCVAsync(parsedCV);
+            await LoadLearnedCategories();
+            await LoadParsedCVs();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isProcessing = false;
+            StateHasChanged();
+        }
+    }
+}
